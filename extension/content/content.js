@@ -1,24 +1,51 @@
-main()
+let currentHref
+let currentVideo = {}
+let controls
 
-onLocationHrefChange(() => {
-    removeChaptersControls()
-    main()
-})
+const observer = new MutationObserver(syncPlayer)
+observer.observe(document, { childList: true, subtree: true })
+syncPlayer()
 
-async function main() {
-    const videoId = getVideoId()
-    if (!videoId) {
+function syncPlayer() {
+    if (currentHref !== window.location.href) {
+        currentHref = window.location.href
+        const videoId = getVideoId()
+        // An empty response may be a transient failure. Retry only on URL changes.
+        if (videoId !== currentVideo.id || currentVideo.chapters?.length === 0) {
+            removeChaptersControls()
+            currentVideo = { id: videoId }
+            if (videoId) {
+                loadChapters(currentVideo)
+            }
+        }
+    }
+
+    if (!currentVideo.chapters?.length) {
         return
     }
 
-    const chapters = await fetchChapters(videoId)
+    const player = document.getElementById('movie_player')
+    const video = player?.querySelector('video')
+    const leftControls = player?.querySelector('.ytp-left-controls')
 
-    if (videoId !== getVideoId()) {
-        return
+    // YouTube can move the old video or controls elsewhere in the same document.
+    if (controls && (
+        controls.video !== video ||
+        controls.button.parentElement !== leftControls ||
+        controls.menu.parentElement !== player
+    )) {
+        removeChaptersControls()
     }
-    
-    if (chapters && chapters.length > 0) {
-        createChaptersControls(chapters)
+    if (!controls && video && leftControls) {
+        controls = createChaptersControls(currentVideo.chapters, player, video, leftControls)
+    }
+}
+
+async function loadChapters(target) {
+    const chapters = await fetchChapters(target.id)
+    if (target === currentVideo) {
+        target.chapters = chapters ?? []
+        syncPlayer()
     }
 }
 
@@ -31,46 +58,38 @@ document.addEventListener('click', e => {
     }
 }, true)
 
-let timeupdateListener = null
-
-function createChaptersControls(chapters) {
-    createChaptersButton(chapters)
-    createChaptersMenu(chapters)
+function createChaptersControls(chapters, player, video, leftControls) {
+    const button = createChaptersButton(leftControls)
+    const menu = createChaptersMenu(chapters, player, video)
 
     let currentChapterIndex = null
-    timeupdateListener = () => {
-        const chapterIndex = getCurrentChapterIndex(chapters)
+    const timeupdateListener = () => {
+        const chapterIndex = getChapterIndex(chapters, video.currentTime)
         if (currentChapterIndex !== chapterIndex) {
             currentChapterIndex = chapterIndex
             selectChaptersMenuItemAtIndex(currentChapterIndex)
             setChaptersMenuButtonText(chapters[currentChapterIndex]?.title)
         }
     }
-    getVideo().addEventListener('timeupdate', timeupdateListener)
+    timeupdateListener()
+    video.addEventListener('timeupdate', timeupdateListener)
+    return { video, button, menu, timeupdateListener }
 }
 
 function removeChaptersControls() {
-    removeChaptersButton()
-    removeChaptersMenu()
-
-    if (timeupdateListener) {
-        const video = getVideo()
-        if (video) {
-            video.removeEventListener('timeupdate', timeupdateListener)
-        }
-        timeupdateListener = null
+    if (controls) {
+        controls.video.removeEventListener('timeupdate', controls.timeupdateListener)
+        controls.button.remove()
+        controls.menu.remove()
+        controls = null
     }
 }
 
-function getChaptersButton() {
-    return document.querySelector('#__youtube-chapters-in-player__button')
-}
-
-function createChaptersButton(chapters) {
+function createChaptersButton(leftControls) {
     const chaptersContainer = document.createElement('div')
     chaptersContainer.id = '__youtube-chapters-in-player__button'
     chaptersContainer.classList.add('ytp-chapter-container')
-    document.querySelector('#movie_player .ytp-left-controls').appendChild(chaptersContainer)
+    leftControls.appendChild(chaptersContainer)
 
     const button = document.createElement('button')
     button.classList.add('ytp-button')
@@ -88,7 +107,7 @@ function createChaptersButton(chapters) {
     content.classList.add('ytp-chapter-title-content')
     button.appendChild(content)
 
-    setChaptersMenuButtonText(chapters[getCurrentChapterIndex(chapters)]?.title)
+    return chaptersContainer
 }
 
 function setChaptersMenuButtonText(text) {
@@ -98,24 +117,17 @@ function setChaptersMenuButtonText(text) {
     }
 }
 
-function removeChaptersButton() {
-    const chaptersButton = getChaptersButton()
-    if (chaptersButton) {
-        chaptersButton.remove()
-    }
-}
-
 function getChaptersMenu() {
     return document.querySelector('#__youtube-chapters-in-player__menu')
 }
 
-function createChaptersMenu(chapters) {
+function createChaptersMenu(chapters, player, video) {
     const chaptersMenu = document.createElement('div')
     chaptersMenu.id = '__youtube-chapters-in-player__menu'
     chaptersMenu.classList.add('ytp-popup')
     chaptersMenu.classList.add('ytp-settings-menu')
     chaptersMenu.style.display = 'none'
-    document.querySelector('#movie_player').appendChild(chaptersMenu)
+    player.appendChild(chaptersMenu)
 
     const panelElement = document.createElement('div')
     panelElement.classList.add('ytp-panel')
@@ -126,12 +138,8 @@ function createChaptersMenu(chapters) {
     panelElement.appendChild(menuElement)
 
     for (const chapter of chapters) {
-        menuElement.appendChild(toChapterElement(chapter))
+        menuElement.appendChild(toChapterElement(chapter, video))
     }
-
-    const chapterIndex = getCurrentChapterIndex(chapters)
-    selectChaptersMenuItemAtIndex(chapterIndex)
-
 
     const buttons = document.createElement('div')
     buttons.id = '__youtube-chapters-in-player__menu__buttons'
@@ -143,12 +151,12 @@ function createChaptersMenu(chapters) {
     prevChapterButton.classList.add('ytp-menuitem')
     prevChapterButton.textContent = '<'
     prevChapterButton.addEventListener('click', e => {
-        const chapterIndex = getCurrentChapterIndex(chapters)
+        const chapterIndex = getChapterIndex(chapters, video.currentTime)
         if (chapterIndex <= 0) {
             return
         }
         const chapter = chapters[chapterIndex - 1]
-        getVideo().currentTime = chapter.time
+        video.currentTime = chapter.time
     })
     buttons.appendChild(prevChapterButton)
 
@@ -158,21 +166,22 @@ function createChaptersMenu(chapters) {
     nextChapterButton.classList.add('ytp-menuitem')
     nextChapterButton.textContent = '>'
     nextChapterButton.addEventListener('click', e => {
-        const chapterIndex = getCurrentChapterIndex(chapters)
+        const chapterIndex = getChapterIndex(chapters, video.currentTime)
         if (chapterIndex >= chapters.length - 1) {
             return
         }
         const chapter = chapters[chapterIndex + 1]
-        getVideo().currentTime = chapter.time
+        video.currentTime = chapter.time
     })
     buttons.appendChild(nextChapterButton)
+    return chaptersMenu
 }
 
-function toChapterElement(chapter) {
+function toChapterElement(chapter, video) {
     const itemElement = document.createElement('div')
     itemElement.classList.add('ytp-menuitem')
     itemElement.addEventListener('click', e => {
-        getVideo().currentTime = chapter.time
+        video.currentTime = chapter.time
     })
 
     const iconElement = document.createElement('div')
@@ -205,13 +214,6 @@ function selectChaptersMenuItemAtIndex(chapterIndex) {
         } else {
             menuItem.removeAttribute('aria-checked')
         }
-    }
-}
-
-function removeChaptersMenu() {
-    const chaptersMenu = getChaptersMenu()
-    if (chaptersMenu) {
-        chaptersMenu.remove()
     }
 }
 
@@ -266,15 +268,6 @@ function scrollChaptersMenuToCurrentChapter() {
     }
 }
 
-function getVideo() {
-    return document.querySelector('#movie_player video')
-}
-
-function getCurrentChapterIndex(chapters) {
-    const currentTime = getVideo().currentTime
-    return getChapterIndex(chapters, currentTime)
-}
-
 function getChapterIndex(chapters, time) {
     for (let i = chapters.length - 1; i >= 0; i--) {
         if (time >= chapters[i].time) {
@@ -312,15 +305,4 @@ function parseParams(href) {
         }
     }
     return params
-}
-
-function onLocationHrefChange(callback) {
-    let currentHref = document.location.href
-    const observer = new MutationObserver(() => {
-        if (currentHref !== document.location.href) {
-            currentHref = document.location.href
-            callback()
-        }
-    })
-    observer.observe(document.querySelector("body"), { childList: true, subtree: true })
 }
