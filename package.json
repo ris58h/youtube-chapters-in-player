@@ -2,6 +2,7 @@
     "name": "youtube-chapters-in-player",
     "type": "module",
     "scripts": {
+        "test": "node --test",
         "dist": "node dist.js",
         "dist-v2": "node dist-v2.js"
     },

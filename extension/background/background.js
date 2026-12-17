@@ -40,14 +40,8 @@ function fetchChaptersFromDescription(videoResponse) {
 }
 
 async function fetchChaptersFromComments(videoResponse) {
-    const comments = await youtubei.fetchComments(videoResponse)
-    const pinnedComment = comments.find((comment) => comment.isPinned)
-    if (!pinnedComment) {
-        return []
-    }
-
-    const tsContexts = getTimestampContexts(pinnedComment.text)
-
+    const text = await youtubei.fetchPinnedCommentText(videoResponse)
+    const tsContexts = getTimestampContexts(text)
     return tsContexts.length >= MIN_NUM_CHAPTERS ? tsContexts : []
 }
 

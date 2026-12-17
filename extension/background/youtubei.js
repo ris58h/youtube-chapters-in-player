@@ -30,6 +30,10 @@ const engagementPanelIds = [
     'engagement-panel-macro-markers-auto-chapters'
 ]
 
+function arrayOrEmpty(value) {
+    return Array.isArray(value) ? value : []
+}
+
 export function chaptersFromVideoResponse(videoResponse) {
     const response = Array.isArray(videoResponse)
         ? videoResponse.find(e => e.response).response
@@ -99,43 +103,54 @@ export function parseTimestamp(ts) {
 const INNERTUBE_API_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
 const INNERTUBE_CLIENT_NAME = "WEB"
 
-export async function fetchComments(videoResponse) {
+export async function fetchPinnedCommentText(videoResponse) {
     const token = commentsContinuationToken(videoResponse)
     if (!token) {
-        return []
+        return ''
     }
     const commentsResponse = await fetchNext(token)
 
-    const items = commentsResponse.onResponseReceivedEndpoints[1].reloadContinuationItemsCommand.continuationItems
-    if (!items) {
-        return []
-    }
-
-    const comments = []
-
+    const items = arrayOrEmpty(commentsResponse?.onResponseReceivedEndpoints).flatMap(
+        endpoint => arrayOrEmpty(endpoint?.reloadContinuationItemsCommand?.continuationItems)
+    )
     for (const item of items) {
-        if (item.commentThreadRenderer) {
-            const cr = item.commentThreadRenderer.comment.commentRenderer
-            const isPinned = cr.pinnedCommentBadge;
-            const text = cr.contentText.runs
-                .map(run => run.text)
-                .join("")
-            comments.push({ text, isPinned })
+        const thread = item?.commentThreadRenderer
+        const model = thread?.commentViewModel?.commentViewModel
+        const legacy = thread?.comment?.commentRenderer
+        const isPinned = Boolean(model?.pinnedText || legacy?.pinnedCommentBadge)
+        if (isPinned) {
+            const text = commentTextByKey(commentsResponse, model?.commentKey)
+                ?? legacyCommentText(legacy)
+            if (text) {
+                return text
+            }
         }
     }
+    return ''
+}
 
-    return comments
+function legacyCommentText(legacy) {
+    return arrayOrEmpty(legacy?.contentText?.runs).map(run => run?.text).join('')
+}
+
+function commentTextByKey(response, key) {
+    if (!key) {
+        return
+    }
+    const mutations = arrayOrEmpty(response?.frameworkUpdates?.entityBatchUpdate?.mutations)
+    const textOf = mutation => mutation?.payload?.commentEntityPayload?.properties?.content?.content
+    const latest = mutations.findLast(mutation => mutation?.entityKey === key && typeof textOf(mutation) === 'string')
+    return textOf(latest)
 }
 
 function commentsContinuationToken(videoResponse) {
     const response = Array.isArray(videoResponse)
-        ? videoResponse.find(e => e.response).response
+        ? videoResponse.find(e => e.response)?.response
         : videoResponse.response
-    return response
-        .contents.twoColumnWatchNextResults.results.results
-        .contents.find(e => e.itemSectionRenderer && e.itemSectionRenderer.sectionIdentifier === 'comment-item-section').itemSectionRenderer
-        .contents[0].continuationItemRenderer // When comments are disabled there is messageRenderer instead.
-        ?.continuationEndpoint.continuationCommand.token
+    const sections = response?.contents?.twoColumnWatchNextResults?.results?.results?.contents
+    const section = sections?.find(e => e.itemSectionRenderer?.sectionIdentifier === 'comment-item-section')
+    return section?.itemSectionRenderer.contents?.[0]?.continuationItemRenderer
+        ?.continuationEndpoint?.continuationCommand?.token
 }
 
 async function fetchNext(continuation) {
