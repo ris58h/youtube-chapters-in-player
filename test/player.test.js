@@ -11,14 +11,13 @@ function fixture() {
     const elements = {}
     const player = { querySelector: selector => elements[selector] }
     const title = {}
-    let update
+    let update, onClick
     const context = {
         window: { location },
         document: {
             location,
-            addEventListener() {},
-            getElementById: id => elements[id],
-            querySelector: selector => selector.endsWith('.ytp-chapter-title-content') ? title : null
+            addEventListener(type, listener) { if (type === 'click') onClick = listener },
+            getElementById: id => elements[id]
         },
         MutationObserver: class {
             constructor(callback) { update = callback }
@@ -43,11 +42,25 @@ function fixture() {
         list.push(element)
         return element
     }
-    context.createChaptersButton = leftControls => mount(buttons, leftControls)
-    context.createChaptersMenu = (_, player) => mount(menus, player)
+    context.createChaptersButton = leftControls => {
+        const button = mount(buttons, leftControls)
+        button.contains = target => target === button || target === title
+        return { button, title }
+    }
+    context.createChaptersMenu = (chapters, player) => {
+        const menu = mount(menus, player)
+        menu.style = { display: 'none' }
+        menu.querySelector = () => ({ clientHeight: 10, offsetParent: null })
+        menu.items = chapters.map(() => ({
+            setAttribute(name, value) { this[name] = value },
+            removeAttribute(name) { delete this[name] }
+        }))
+        return { menu, items: menu.items }
+    }
 
     return {
         elements, player, title, buttons, menus, requests, update,
+        click(target) { onClick({ target }) },
         navigate(path) {
             location.href = new URL(path, location).href
             update()
@@ -80,6 +93,27 @@ test('waits for the player, control bar and video before mounting once', async (
     assert.equal(f.menus.length, 1)
     assert.equal(f.title.textContent, 'Intro')
     assert.equal(f.requests.length, 1)
+})
+
+test('clicks toggle the mounted menu and playback moves the chapter selection', async () => {
+    const f = fixture()
+    f.elements.movie_player = f.player
+    f.elements.video = video()
+    f.elements['.ytp-left-controls'] = {}
+    await f.reply(0, 'Intro')
+    const menu = f.menus[0]
+    f.click(f.title)
+    assert.equal(menu.style.display, '')
+    assert.equal(menu.items[0]['aria-checked'], 'true')
+    f.elements.video.currentTime = 45
+    f.elements.video.dispatchEvent(new Event('timeupdate'))
+    assert.equal(menu.items[0]['aria-checked'], undefined)
+    assert.equal(menu.items[1]['aria-checked'], 'true')
+    f.click(f.title)
+    assert.equal(menu.style.display, 'none')
+    f.click(f.title)
+    f.click(f.player)
+    assert.equal(menu.style.display, 'none')
 })
 
 test('a replaced video gets the current chapters and the old listener is detached', async () => {

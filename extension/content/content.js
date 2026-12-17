@@ -50,25 +50,31 @@ async function loadChapters(target) {
 }
 
 document.addEventListener('click', e => {
-    const chapterButton = e.target.closest('#__youtube-chapters-in-player__button')
-    if (chapterButton) {
-        toggleChaptersMenuVisibility()
+    if (!controls) {
+        return
+    }
+    const { button, menu } = controls
+    if (button.contains(e.target) && menu.style.display === 'none') {
+        menu.style.display = ''
+        adjustChaptersMenuSize(menu)
+        scrollChaptersMenuToCurrentChapter(menu)
     } else {
-        hideChaptersMenu()
+        menu.style.display = 'none'
     }
 }, true)
 
 function createChaptersControls(chapters, player, video, leftControls) {
-    const button = createChaptersButton(leftControls)
-    const menu = createChaptersMenu(chapters, player, video)
+    const { button, title } = createChaptersButton(leftControls)
+    const { menu, items } = createChaptersMenu(chapters, player, video)
 
     let currentChapterIndex = null
     const timeupdateListener = () => {
         const chapterIndex = getChapterIndex(chapters, video.currentTime)
         if (currentChapterIndex !== chapterIndex) {
+            items[currentChapterIndex]?.removeAttribute('aria-checked')
+            items[chapterIndex]?.setAttribute('aria-checked', 'true')
+            title.textContent = chapters[chapterIndex]?.title || 'Chapters'
             currentChapterIndex = chapterIndex
-            selectChaptersMenuItemAtIndex(currentChapterIndex)
-            setChaptersMenuButtonText(chapters[currentChapterIndex]?.title)
         }
     }
     timeupdateListener()
@@ -107,18 +113,7 @@ function createChaptersButton(leftControls) {
     content.classList.add('ytp-chapter-title-content')
     button.appendChild(content)
 
-    return chaptersContainer
-}
-
-function setChaptersMenuButtonText(text) {
-    const buttonContent = document.querySelector('#__youtube-chapters-in-player__button .ytp-chapter-title-content')
-    if (buttonContent) {
-        buttonContent.textContent = text ? text : 'Chapters'
-    }
-}
-
-function getChaptersMenu() {
-    return document.querySelector('#__youtube-chapters-in-player__menu')
+    return { button: chaptersContainer, title: content }
 }
 
 function createChaptersMenu(chapters, player, video) {
@@ -174,7 +169,7 @@ function createChaptersMenu(chapters, player, video) {
         video.currentTime = chapter.time
     })
     buttons.appendChild(nextChapterButton)
-    return chaptersMenu
+    return { menu: chaptersMenu, items: menuElement.children }
 }
 
 function toChapterElement(chapter, video) {
@@ -201,66 +196,13 @@ function toChapterElement(chapter, video) {
     return itemElement
 }
 
-function selectChaptersMenuItemAtIndex(chapterIndex) {
-    const chaptersMenu = getChaptersMenu()
-    if (!chaptersMenu) {
-        return
-    }
-    const menuItems = chaptersMenu.querySelectorAll('.ytp-menuitem')
-    for (let i = 0; i < menuItems.length; i++) {
-        const menuItem = menuItems[i]
-        if (i === chapterIndex) {
-            menuItem.setAttribute('aria-checked', 'true')
-        } else {
-            menuItem.removeAttribute('aria-checked')
-        }
-    }
-}
-
-function toggleChaptersMenuVisibility() {
-    if (isChaptersMenuVisible()) {
-        hideChaptersMenu()
-    } else {
-        showChaptersMenu()
-        adjustChaptersMenuSize()
-        scrollChaptersMenuToCurrentChapter()
-    }
-}
-
-function isChaptersMenuVisible() {
-    const chaptersMenu = getChaptersMenu()
-    return chaptersMenu && !chaptersMenu.style.display
-}
-
-function showChaptersMenu() {
-    const chaptersMenu = getChaptersMenu()
-    if (chaptersMenu) {
-        chaptersMenu.style.display = ''
-    }
-}
-
-function hideChaptersMenu() {
-    const chaptersMenu = getChaptersMenu()
-    if (chaptersMenu) {
-        chaptersMenu.style.display = 'none'
-    }
-}
-
-function adjustChaptersMenuSize() {
-    const chaptersMenu = getChaptersMenu()
-    if (!chaptersMenu) {
-        return
-    }
+function adjustChaptersMenuSize(chaptersMenu) {
     const menuHeight = chaptersMenu.querySelector('.ytp-panel-menu').clientHeight
     const buttonsHeight = chaptersMenu.querySelector('#__youtube-chapters-in-player__menu__buttons').clientHeight
     chaptersMenu.style.height = (menuHeight + buttonsHeight) + 'px'
 }
 
-function scrollChaptersMenuToCurrentChapter() {
-    const chaptersMenu = getChaptersMenu()
-    if (!chaptersMenu) {
-        return
-    }
+function scrollChaptersMenuToCurrentChapter(chaptersMenu) {
     const menuItem = chaptersMenu.querySelector('.ytp-menuitem[aria-checked="true"]')
     if (menuItem && menuItem.offsetParent !== null) {
         const panel = chaptersMenu.querySelector('.ytp-panel')
