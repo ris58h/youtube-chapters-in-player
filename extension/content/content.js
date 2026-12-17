@@ -2,16 +2,22 @@ let currentHref
 let currentVideo = {}
 let controls
 
+const isEmbed = window.location.pathname.startsWith('/embed/')
 const observer = new MutationObserver(syncPlayer)
-observer.observe(document, { childList: true, subtree: true })
+const observerOptions = { childList: true, subtree: true }
+if (isEmbed) {
+    observerOptions.attributeFilter = ['href']
+}
+observer.observe(document, observerOptions)
 syncPlayer()
 
 function syncPlayer() {
-    if (currentHref !== window.location.href) {
+    const urlChanged = currentHref !== window.location.href
+    if (urlChanged || isEmbed) {
         currentHref = window.location.href
-        const videoId = getVideoId()
+        const videoId = getVideoId(urlChanged)
         // An empty response may be a transient failure. Retry only on URL changes.
-        if (videoId !== currentVideo.id || currentVideo.chapters?.length === 0) {
+        if (videoId !== currentVideo.id || (urlChanged && currentVideo.chapters?.length === 0)) {
             removeChaptersControls()
             currentVideo = { id: videoId }
             if (videoId) {
@@ -26,18 +32,24 @@ function syncPlayer() {
 
     const player = document.getElementById('movie_player')
     const video = player?.querySelector('video')
-    const leftControls = player?.querySelector('.ytp-left-controls')
+    let leftControls = player?.querySelector('.ytp-left-controls')
+    let menuHost = player
+    // Some embeds render the controls in an overlay outside the video player.
+    if (!leftControls && isEmbed) {
+        menuHost = document.getElementById('player-controls')
+        leftControls = menuHost?.querySelector('player-time-display')
+    }
 
     // YouTube can move the old video or controls elsewhere in the same document.
     if (controls && (
         controls.video !== video ||
         controls.button.parentElement !== leftControls ||
-        controls.menu.parentElement !== player
+        controls.menu.parentElement !== menuHost
     )) {
         removeChaptersControls()
     }
     if (!controls && video && leftControls) {
-        controls = createChaptersControls(currentVideo.chapters, player, video, leftControls)
+        controls = createChaptersControls(currentVideo.chapters, menuHost, video, leftControls)
     }
 }
 
@@ -63,9 +75,13 @@ document.addEventListener('click', e => {
     }
 }, true)
 
-function createChaptersControls(chapters, player, video, leftControls) {
+function createChaptersControls(chapters, menuHost, video, leftControls) {
     const { button, title } = createChaptersButton(leftControls)
-    const { menu, items } = createChaptersMenu(chapters, player, video)
+    const { menu, items } = createChaptersMenu(chapters, menuHost, video)
+    if (menuHost.id === 'player-controls') {
+        // A click on the overlay also toggles playback.
+        button.addEventListener('click', e => e.stopPropagation())
+    }
 
     let currentChapterIndex = null
     const timeupdateListener = () => {
@@ -78,12 +94,14 @@ function createChaptersControls(chapters, player, video, leftControls) {
         }
     }
     timeupdateListener()
+    video.addEventListener('seeking', timeupdateListener)
     video.addEventListener('timeupdate', timeupdateListener)
     return { video, button, menu, timeupdateListener }
 }
 
 function removeChaptersControls() {
     if (controls) {
+        controls.video.removeEventListener('seeking', controls.timeupdateListener)
         controls.video.removeEventListener('timeupdate', controls.timeupdateListener)
         controls.button.remove()
         controls.menu.remove()
@@ -116,13 +134,13 @@ function createChaptersButton(leftControls) {
     return { button: chaptersContainer, title: content }
 }
 
-function createChaptersMenu(chapters, player, video) {
+function createChaptersMenu(chapters, menuHost, video) {
     const chaptersMenu = document.createElement('div')
     chaptersMenu.id = '__youtube-chapters-in-player__menu'
     chaptersMenu.classList.add('ytp-popup')
     chaptersMenu.classList.add('ytp-settings-menu')
     chaptersMenu.style.display = 'none'
-    player.appendChild(chaptersMenu)
+    menuHost.appendChild(chaptersMenu)
 
     const panelElement = document.createElement('div')
     panelElement.classList.add('ytp-panel')
@@ -225,11 +243,14 @@ function fetchChapters(videoId) {
     })
 }
 
-function getVideoId() {
+function getVideoId(urlChanged) {
     if (window.location.pathname === '/watch') {
         return parseParams(window.location.href)['v']
-    } else if (window.location.pathname.startsWith('/embed/')) {
-        return window.location.pathname.substring('/embed/'.length)
+    } else if (isEmbed) {
+        // The iframe URL stays fixed when YouTube loads another video.
+        const title = document.querySelector('a.ytmVideoInfoVideoTitle, a.ytp-title-link')
+        const id = title?.href && parseParams(title.href).v
+        return id || (!urlChanged && currentVideo.id) || window.location.pathname.substring('/embed/'.length)
     } else {
         return null
     }

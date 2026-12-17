@@ -3,7 +3,45 @@
     display: none !important;
 }
 
-.ad-showing #__youtube-chapters-in-player__button {
+#player-controls:has(> #__youtube-chapters-in-player__menu)
+    player-time-display:has(> #__youtube-chapters-in-player__button) .ytwPlayerTimeDisplayChapterText {
+    display: none;
+}
+
+#player-controls #__youtube-chapters-in-player__button {
+    min-width: 0;
+}
+
+#player-controls #__youtube-chapters-in-player__button button {
+    height: 32px;
+    cursor: pointer;
+}
+
+/* Fit between the channel avatar and the time display in short embeds. */
+@media (max-height: 300px) {
+    #player-controls #__youtube-chapters-in-player__button {
+        position: absolute;
+        bottom: calc(100% - 4px);
+        left: 12px;
+        height: 24px;
+        overflow: hidden;
+        max-width: calc(50vw - 48px);
+    }
+
+    #player-controls #__youtube-chapters-in-player__button button {
+        height: 100%;
+    }
+}
+
+@media (min-height: 301px) {
+    #player-controls #__youtube-chapters-in-player__menu {
+        bottom: 126px;
+        max-height: calc(100% - 138px);
+    }
+}
+
+.ad-showing #__youtube-chapters-in-player__button,
+body:has(#movie_player.ad-showing) #player-controls #__youtube-chapters-in-player__button {
     display: none;
 }
 
