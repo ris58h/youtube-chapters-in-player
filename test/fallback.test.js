@@ -61,23 +61,68 @@ test('a valid native marker takes priority despite incomplete panels and markers
     assert.deepEqual(await requestChapters(), [{ title: 'Native', timestamp: '0:12', time: 12 }])
 })
 
-test('missing panels and description allow pinned comments at a different endpoint index', async t => {
+function mockChapterSources(t, description, pinnedText) {
     const continuationItemRenderer = { continuationEndpoint: { continuationCommand: { token: 'next' } } }
     const section = { itemSectionRenderer: {
         sectionIdentifier: 'comment-item-section',
         contents: [{}, { continuationItemRenderer }]
     } }
     const response = { contents: { twoColumnWatchNextResults: { results: { results: { contents: [section] } } } } }
-    const commentRenderer = { pinnedCommentBadge: {}, contentText: { runs: [{ text: '0:15 One\n0:45 Two' }] } }
+    const commentRenderer = { pinnedCommentBadge: {}, contentText: { runs: [{ text: pinnedText }] } }
     const continuationItems = [null, { commentThreadRenderer: { comment: { commentRenderer } } }]
     const next = { onResponseReceivedEndpoints: [{ reloadContinuationItemsCommand: { continuationItems } }] }
-    t.mock.method(globalThis, 'fetch', async (_, options) => ({
-        json: async () => options.method === 'POST' ? next : { response }
+    const watch = { response, playerResponse: { videoDetails: { shortDescription: description } } }
+    return t.mock.method(globalThis, 'fetch', async (_, options) => ({
+        json: async () => options.method === 'POST' ? next : watch
     }))
+}
+
+const pinnedText = '0:15 One\n0:45 Two'
+const pinnedChapters = [
+    { title: 'One', timestamp: '0:15', time: 15 },
+    { title: 'Two', timestamp: '0:45', time: 45 }
+]
+
+test('missing panels and description allow pinned comments at a different endpoint index', async t => {
+    mockChapterSources(t, undefined, pinnedText)
+    assert.deepEqual(await requestChapters(), pinnedChapters)
+})
+
+for (const [reason, text] of [
+    ['invalid seconds', '0:00 Intro\n1:75 Demo'],
+    ['invalid minutes', '0:00 Intro\n1:60:00 Demo'],
+    ['duplicate starts', '0:00 Intro\n00:00 Demo'],
+    ['decreasing starts', '0:00 Intro\n1:00 Demo\n0:15 Highlight']
+]) {
+    test(`description with ${reason} falls back to pinned chapters`, async t => {
+        mockChapterSources(t, text, pinnedText)
+        assert.deepEqual(await requestChapters(), pinnedChapters)
+    })
+
+    test(`pinned comment with ${reason} yields no chapters`, async t => {
+        mockChapterSources(t, '', text)
+        assert.deepEqual(await requestChapters(), [])
+    })
+}
+
+test('invalid lines are skipped when enough valid description chapters remain', async t => {
+    const fetch = mockChapterSources(t, '0:50 Intro\n1:75 Typo\n1:03:08 Demo', pinnedText)
     assert.deepEqual(await requestChapters(), [
-        { title: 'One', timestamp: '0:15', time: 15 },
-        { title: 'Two', timestamp: '0:45', time: 45 }
+        { title: 'Intro', timestamp: '0:50', time: 50 },
+        { title: 'Demo', timestamp: '1:03:08', time: 3788 }
     ])
+    assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('malformed or unordered native panels allow description fallback', async t => {
+    const marker = simpleText => ({ title: { simpleText: 'Native' }, timeDescription: { simpleText } })
+    const response = { engagementPanels: [
+        panel(marker('-1:00'), marker('0:20junk')),
+        panel(marker('0:45'), marker('0:15')),
+        panel(marker('0:30'), marker('0:30'))
+    ] }
+    t.mock.method(globalThis, 'fetch', async () => ({ json: async () => ({ response, playerResponse }) }))
+    assert.deepEqual(await requestChapters(), descriptionChapters)
 })
 
 test('an empty response completes the request without a comment lookup', async t => {

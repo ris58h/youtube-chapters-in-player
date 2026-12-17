@@ -48,7 +48,7 @@ async function fetchChaptersFromComments(videoResponse) {
 
 
 function getTimestampContexts(text) {
-    const timestampPattern = /^((?:\d?\d:)?(?:\d?\d:)\d\d)\s(.+)$/
+    const timestampPattern = /^([\d:]+)\s+(\S.*)$/
     const chapters = []
     const lines = text.split(/\r?\n/)
 
@@ -57,10 +57,13 @@ function getTimestampContexts(text) {
         if (tsMatch) {
             const timestamp = tsMatch[1]
             const title = tsMatch[2]
-            const time = youtubei.parseTimestamp(timestamp)    
+            const time = youtubei.parseTimestamp(timestamp)
+            if (time === null) {
+                continue
+            }
             chapters.push({ title, timestamp, time })
         }
     }
 
-    return chapters
+    return youtubei.hasIncreasingTimestamps(chapters) ? chapters : []
 }
