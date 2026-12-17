@@ -1,4 +1,5 @@
-.ytp-chapter-container:not(#__youtube-chapters-in-player__button) {
+#movie_player:has(#__youtube-chapters-in-player__button):has(> #__youtube-chapters-in-player__menu)
+    .ytp-chapter-container:not(#__youtube-chapters-in-player__button) {
     display: none !important;
 }
 
