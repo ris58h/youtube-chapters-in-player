@@ -1,27 +1,43 @@
-// Youtubei API declines requests with wrong Origin.
-// We need to remove the Origin header which is added automatically by the browser.
-chrome.permissions.contains({
-    permissions: ['webRequestBlocking'],
-    origins: ['https://www.youtube.com/']
-}, (permissionExists) => {
-    // In Chrome/Chromium (Manifest V3) Origin is removed via declarative net request.
-    // See `declarative_net_request` property in the manifest.
-    if (!permissionExists) {
-        return
+const NEXT_URL = 'https://www.youtube.com/youtubei/v1/next'
+let originRuleReady
+
+// YouTube rejects the extension's Origin on comment requests. The page uses the same endpoint.
+async function configureOriginRule() {
+    if (chrome.runtime.getManifest().manifest_version === 3) {
+        // Chrome/Chromium (Manifest V3) uses a session rule scoped to this extension's runtime ID.
+        return chrome.declarativeNetRequest.updateSessionRules({
+            removeRuleIds: [1],
+            addRules: [{
+                id: 1,
+                action: {
+                    type: 'modifyHeaders',
+                    requestHeaders: [{ header: 'origin', operation: 'remove' }]
+                },
+                condition: {
+                    initiatorDomains: [chrome.runtime.id],
+                    urlFilter: `|${NEXT_URL}?`,
+                    resourceTypes: ['xmlhttprequest'],
+                    requestMethods: ['post']
+                }
+            }]
+        })
     }
 
-    // In Firefox (Manifest V2) we have to remove Origin manually.
+    // In Firefox (Manifest V2), remove Origin manually for requests from this extension.
+    const extensionURL = chrome.runtime.getURL('')
     chrome.webRequest.onBeforeSendHeaders.addListener(
         details => {
-            const newRequestHeaders = details.requestHeaders.filter(header => {
-                return header.name.toLowerCase() !== "origin"
-            })
-            return {requestHeaders: newRequestHeaders}
+            if (details.method !== 'POST' || !details.originUrl?.startsWith(extensionURL)) {
+                return
+            }
+            return {
+                requestHeaders: details.requestHeaders.filter(header => header.name.toLowerCase() !== 'origin')
+            }
         },
-        {urls: ["https://www.youtube.com/*"]},
-        ["blocking", "requestHeaders", chrome.webRequest.OnBeforeSendHeadersOptions.EXTRA_HEADERS].filter(Boolean)
+        { urls: [`${NEXT_URL}?*`], types: ['xmlhttprequest'] },
+        ['blocking', 'requestHeaders']
     )
-})
+}
 
 const INNERTUBE_CLIENT_VERSION = "2.20211129.09.00"
 
@@ -108,6 +124,15 @@ export async function fetchPinnedCommentText(videoResponse) {
     if (!token) {
         return ''
     }
+    // Share setup across concurrent requests, but allow a later retry if registration fails.
+    try {
+        originRuleReady ??= configureOriginRule()
+        await originRuleReady
+    } catch (error) {
+        originRuleReady = undefined
+        console.error('Failed to configure the comment request rule', error)
+        return ''
+    }
     const commentsResponse = await fetchNext(token)
 
     const items = arrayOrEmpty(commentsResponse?.onResponseReceivedEndpoints).flatMap(
@@ -163,7 +188,7 @@ async function fetchNext(continuation) {
         },
         continuation
     }
-    const response = await fetch(`https://www.youtube.com/youtubei/v1/next?key=${INNERTUBE_API_KEY}`, {
+    const response = await fetch(`${NEXT_URL}?key=${INNERTUBE_API_KEY}`, {
         method: "POST",
         credentials: "omit",
         headers: {

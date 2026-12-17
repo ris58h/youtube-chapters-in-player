@@ -13,7 +13,7 @@ const archive = archiver("zip")
 archive.pipe(output)
 archive.glob("**/*", {
     cwd: "./extension",
-    ignore: ["_metadata/**", "manifest.json", "rules.json"],
+    ignore: ["_metadata/**", "manifest.json"],
 })
 archive.append(JSON.stringify(patchManifest(manifest), null, 2), { name: "manifest.json" })
 archive.append(backgroundPageContent(), { name: "background/background.html" })
@@ -40,7 +40,6 @@ function patchManifest(manifest) {
             "webRequestBlocking"
         ],
         "host_permissions": undefined,
-        "declarative_net_request": undefined,
         "background": {
             "page": "background/background.html"
         },
