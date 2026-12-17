@@ -5,10 +5,11 @@ const MIN_NUM_CHAPTERS = 2
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.type === 'fetchChapters') {
         fetchChapters(request.videoId)
-            .then(sendResponse)
             .catch(e => {
                 console.error(e)
+                return []
             })
+            .then(sendResponse)
         return true
     }
 })

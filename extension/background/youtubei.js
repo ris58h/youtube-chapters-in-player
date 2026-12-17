@@ -46,45 +46,54 @@ const engagementPanelIds = [
     'engagement-panel-macro-markers-auto-chapters'
 ]
 
+function watchField(videoResponse, key) {
+    return Array.isArray(videoResponse)
+        ? videoResponse.find(entry => entry?.[key])?.[key]
+        : videoResponse?.[key]
+}
+
 function arrayOrEmpty(value) {
     return Array.isArray(value) ? value : []
 }
 
 export function chaptersFromVideoResponse(videoResponse) {
-    const response = Array.isArray(videoResponse)
-        ? videoResponse.find(e => e.response).response
-        : videoResponse.response
-    const result = response
-        .engagementPanels.find(e => e.engagementPanelSectionListRenderer && engagementPanelIds.includes(e.engagementPanelSectionListRenderer.panelIdentifier))
-        ?.engagementPanelSectionListRenderer.content.macroMarkersListRenderer.contents
-        .map(content => content.macroMarkersListItemRenderer ? macroMarkersListItemRendererToChapter(content.macroMarkersListItemRenderer) : null)
-        .filter(e => e ? true : false)
-    return result ? result : []
+    const response = watchField(videoResponse, 'response')
+    for (const panel of arrayOrEmpty(response?.engagementPanels)) {
+        const renderer = panel?.engagementPanelSectionListRenderer
+        if (!engagementPanelIds.includes(renderer?.panelIdentifier)) {
+            continue
+        }
+        const items = renderer.content?.macroMarkersListRenderer?.contents
+        const chapters = arrayOrEmpty(items)
+            .map(item => macroMarkersListItemRendererToChapter(item?.macroMarkersListItemRenderer))
+            .filter(Boolean)
+        if (chapters.length) {
+            return chapters
+        }
+    }
+    return []
 }
 
 function macroMarkersListItemRendererToChapter(renderer) {
-    const title = renderer.title.simpleText
-    const timestamp = renderer.timeDescription.simpleText
-    const time = parseTimestamp(timestamp)
-    return {
-        title,
-        timestamp,
-        time
+    const title = renderer?.title?.simpleText
+    const timestamp = renderer?.timeDescription?.simpleText
+    if (typeof title !== 'string' || !title.trim() || typeof timestamp !== 'string') {
+        return null
     }
+    const time = parseTimestamp(timestamp)
+    return Number.isFinite(time) ? { title, timestamp, time } : null
 }
 
 export function descriptionFromVideoResponse(videoResponse) {
     try {
-        const playerResponse = Array.isArray(videoResponse)
-            ? videoResponse.find(e => e.playerResponse)?.playerResponse
-            : videoResponse.playerResponse
+        const playerResponse = watchField(videoResponse, 'playerResponse')
         if (!playerResponse) {
             return ''
         }
         const videoDetails = typeof playerResponse === 'string'
             ? JSON.parse(playerResponse).videoDetails
             : playerResponse.videoDetails
-        return videoDetails?.shortDescription || ''
+        return typeof videoDetails?.shortDescription === 'string' ? videoDetails.shortDescription : ''
     } catch (e) {
         console.error('Failed to extract description from video response', e)
         return ''
@@ -169,13 +178,15 @@ function commentTextByKey(response, key) {
 }
 
 function commentsContinuationToken(videoResponse) {
-    const response = Array.isArray(videoResponse)
-        ? videoResponse.find(e => e.response)?.response
-        : videoResponse.response
+    const response = watchField(videoResponse, 'response')
     const sections = response?.contents?.twoColumnWatchNextResults?.results?.results?.contents
-    const section = sections?.find(e => e.itemSectionRenderer?.sectionIdentifier === 'comment-item-section')
-    return section?.itemSectionRenderer.contents?.[0]?.continuationItemRenderer
-        ?.continuationEndpoint?.continuationCommand?.token
+    const section = arrayOrEmpty(sections).find(e => e?.itemSectionRenderer?.sectionIdentifier === 'comment-item-section')
+    for (const item of arrayOrEmpty(section?.itemSectionRenderer.contents)) {
+        const token = item?.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token
+        if (token) {
+            return token
+        }
+    }
 }
 
 async function fetchNext(continuation) {
