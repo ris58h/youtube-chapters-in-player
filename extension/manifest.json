@@ -9,7 +9,7 @@
     "browser_specific_settings": {
         "gecko": {
             "id": "youtube-chapters-in-player@ris58h",
-            "strict_min_version": "121.0"
+            "strict_min_version": "127.0"
         }
     },
 
