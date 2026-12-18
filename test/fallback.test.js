@@ -5,8 +5,7 @@ import { setImmediate } from 'node:timers/promises'
 let onMessage
 globalThis.chrome = {
     runtime: {
-        id: 'test',
-        getManifest: () => ({ manifest_version: 3 }),
+        getURL: path => 'chrome-extension://test/' + path,
         onMessage: { addListener: handler => { onMessage = handler } }
     },
     declarativeNetRequest: { updateSessionRules: async () => {} }

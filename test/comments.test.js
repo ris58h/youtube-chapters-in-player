@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 globalThis.chrome = {
-    runtime: { getManifest: () => ({ manifest_version: 3 }), id: 'test' },
+    runtime: { getURL: path => 'chrome-extension://test/' + path },
     declarativeNetRequest: { updateSessionRules: async () => {} }
 }
 const { fetchPinnedCommentText } = await import('../extension/background/youtubei.js')
@@ -97,7 +97,7 @@ test('Chrome waits for one extension-only rule before concurrent comment request
     assert.equal(addRules.length, 1)
     assert.deepEqual(removeRuleIds, [addRules[0].id])
     assert.deepEqual(addRules[0].condition, {
-        initiatorDomains: [chrome.runtime.id],
+        initiatorDomains: ['test'],
         urlFilter: '|https://www.youtube.com/youtubei/v1/next?',
         requestMethods: ['post'],
         resourceTypes: ['xmlhttprequest']
@@ -122,32 +122,14 @@ test('a failed rule registration skips the request and allows a later retry', as
     assert.equal(fetch.mock.callCount(), 1)
 })
 
-test('Firefox preserves Origin unless this extension initiated the POST', async t => {
+test('Firefox scopes the rule to the extension URL host, which differs from the add-on ID', async t => {
     const youtubei = await import('../extension/background/youtubei.js?firefox')
-    const original = globalThis.chrome
-    t.after(() => { globalThis.chrome = original })
-    const addListener = t.mock.fn()
-    const base = 'moz-extension://test-id/'
-    globalThis.chrome = {
-        runtime: { getManifest: () => ({ manifest_version: 2 }), getURL: path => base + path },
-        webRequest: { onBeforeSendHeaders: { addListener } }
-    }
+    t.mock.method(chrome.runtime, 'getURL', path => 'moz-extension://install-uuid/' + path)
+    const update = t.mock.method(chrome.declarativeNetRequest, 'updateSessionRules')
     mockComments(t, [])
+
     await youtubei.fetchPinnedCommentText(watchResponse([section]))
-    const [listener, filter] = addListener.mock.calls[0].arguments
-    assert.deepEqual(filter, {
-        urls: ['https://www.youtube.com/youtubei/v1/next?*'],
-        types: ['xmlhttprequest']
-    })
-    const contentType = { name: 'Content-Type', value: 'application/json' }
-    const request = {
-        method: 'POST',
-        originUrl: base + 'background/background.html',
-        requestHeaders: [{ name: 'Origin', value: base }, contentType]
-    }
-    assert.deepEqual(listener(request), { requestHeaders: [contentType] })
-    for (const originUrl of ['https://www.youtube.com/', 'moz-extension://other/', undefined]) {
-        assert.equal(listener({ ...request, originUrl }), undefined)
-    }
-    assert.equal(listener({ ...request, method: 'GET' }), undefined)
+
+    const { addRules } = update.mock.calls[0].arguments[0]
+    assert.deepEqual(addRules[0].condition.initiatorDomains, ['install-uuid'])
 })

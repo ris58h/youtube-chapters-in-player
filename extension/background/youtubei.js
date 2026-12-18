@@ -2,41 +2,25 @@ const NEXT_URL = 'https://www.youtube.com/youtubei/v1/next'
 let originRuleReady
 
 // YouTube rejects the extension's Origin on comment requests. The page uses the same endpoint.
-async function configureOriginRule() {
-    if (chrome.runtime.getManifest().manifest_version === 3) {
-        // Chrome/Chromium (Manifest V3) uses a session rule scoped to this extension's runtime ID.
-        return chrome.declarativeNetRequest.updateSessionRules({
-            removeRuleIds: [1],
-            addRules: [{
-                id: 1,
-                action: {
-                    type: 'modifyHeaders',
-                    requestHeaders: [{ header: 'origin', operation: 'remove' }]
-                },
-                condition: {
-                    initiatorDomains: [chrome.runtime.id],
-                    urlFilter: `|${NEXT_URL}?`,
-                    resourceTypes: ['xmlhttprequest'],
-                    requestMethods: ['post']
-                }
-            }]
-        })
-    }
-
-    // In Firefox (Manifest V2), remove Origin manually for requests from this extension.
-    const extensionURL = chrome.runtime.getURL('')
-    chrome.webRequest.onBeforeSendHeaders.addListener(
-        details => {
-            if (details.method !== 'POST' || !details.originUrl?.startsWith(extensionURL)) {
-                return
+function configureOriginRule() {
+    // Firefox uses a per-install UUID for the extension host, distinct from runtime.id.
+    const extensionHost = new URL(chrome.runtime.getURL('')).hostname
+    return chrome.declarativeNetRequest.updateSessionRules({
+        removeRuleIds: [1],
+        addRules: [{
+            id: 1,
+            action: {
+                type: 'modifyHeaders',
+                requestHeaders: [{ header: 'origin', operation: 'remove' }]
+            },
+            condition: {
+                initiatorDomains: [extensionHost],
+                urlFilter: `|${NEXT_URL}?`,
+                resourceTypes: ['xmlhttprequest'],
+                requestMethods: ['post']
             }
-            return {
-                requestHeaders: details.requestHeaders.filter(header => header.name.toLowerCase() !== 'origin')
-            }
-        },
-        { urls: [`${NEXT_URL}?*`], types: ['xmlhttprequest'] },
-        ['blocking', 'requestHeaders']
-    )
+        }]
+    })
 }
 
 const INNERTUBE_CLIENT_VERSION = "2.20211129.09.00"

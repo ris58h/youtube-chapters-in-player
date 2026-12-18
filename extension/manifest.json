@@ -5,6 +5,14 @@
     "description": "Shows YouTube chapters right in the player",
     "version": "0.4.1",
 
+    "minimum_chrome_version": "121",
+    "browser_specific_settings": {
+        "gecko": {
+            "id": "youtube-chapters-in-player@ris58h",
+            "strict_min_version": "121.0"
+        }
+    },
+
     "permissions": [
         "declarativeNetRequestWithHostAccess"
     ],
@@ -19,6 +27,7 @@
 
     "background": {
         "service_worker": "background/background.js",
+        "scripts": ["background/background.js"],
         "type": "module"
     },
 

@@ -3,8 +3,7 @@
     "type": "module",
     "scripts": {
         "test": "node --test",
-        "dist": "node dist.js",
-        "dist-v2": "node dist-v2.js"
+        "dist": "node dist.js"
     },
     "devDependencies": {
         "@types/chrome": "^0.0.197",
