@@ -61,7 +61,16 @@ test('a valid native marker takes priority despite incomplete panels and markers
     assert.deepEqual(await requestChapters(), [{ title: 'Native', timestamp: '0:12', time: 12 }])
 })
 
-function mockChapterSources(t, description, pinnedText) {
+test('duration filtering leaves native chapters unchanged', async t => {
+    const marker = { title: { simpleText: 'Late' }, timeDescription: { simpleText: '2:00' } }
+    const response = { engagementPanels: [panel(marker)] }
+    const details = { ...playerResponse.videoDetails, lengthSeconds: '100' }
+    const watch = { response, playerResponse: JSON.stringify({ videoDetails: details }) }
+    t.mock.method(globalThis, 'fetch', async () => ({ json: async () => watch }))
+    assert.deepEqual(await requestChapters(), [{ title: 'Late', timestamp: '2:00', time: 120 }])
+})
+
+function mockChapterSources(t, description, pinnedText, lengthSeconds) {
     const continuationItemRenderer = { continuationEndpoint: { continuationCommand: { token: 'next' } } }
     const section = { itemSectionRenderer: {
         sectionIdentifier: 'comment-item-section',
@@ -71,7 +80,7 @@ function mockChapterSources(t, description, pinnedText) {
     const commentRenderer = { pinnedCommentBadge: {}, contentText: { runs: [{ text: pinnedText }] } }
     const continuationItems = [null, { commentThreadRenderer: { comment: { commentRenderer } } }]
     const next = { onResponseReceivedEndpoints: [{ reloadContinuationItemsCommand: { continuationItems } }] }
-    const watch = { response, playerResponse: { videoDetails: { shortDescription: description } } }
+    const watch = { response, playerResponse: { videoDetails: { shortDescription: description, lengthSeconds } } }
     return t.mock.method(globalThis, 'fetch', async (_, options) => ({
         json: async () => options.method === 'POST' ? next : watch
     }))
@@ -86,6 +95,27 @@ const pinnedChapters = [
 test('missing panels and description allow pinned comments at a different endpoint index', async t => {
     mockChapterSources(t, undefined, pinnedText)
     assert.deepEqual(await requestChapters(), pinnedChapters)
+})
+
+test('TV listings beyond the video duration do not create chapters', async t => {
+    mockChapterSources(t, '06:00 Morning show\n10:00 Game show', '', '154')
+    assert.deepEqual(await requestChapters(), [])
+})
+
+test('a zero duration leaves timestamps unrestricted', async t => {
+    mockChapterSources(t, '', pinnedText, '0')
+    assert.deepEqual(await requestChapters(), pinnedChapters)
+})
+
+test('out-of-range timestamps are skipped before choosing description or pinned chapters', async t => {
+    mockChapterSources(t, '0:00 Intro\n12:00 Typo', pinnedText + '\n1:00 End', '60')
+    assert.deepEqual(await requestChapters(), pinnedChapters)
+})
+
+test('valid chapters survive an out-of-range line before them', async t => {
+    const fetch = mockChapterSources(t, '12:00 Typo\n0:00 Intro\n1:30 Demo', pinnedText, '91')
+    assert.deepEqual(await requestChapters(), descriptionChapters)
+    assert.equal(fetch.mock.callCount(), 1)
 })
 
 for (const [reason, text] of [

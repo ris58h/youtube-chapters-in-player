@@ -84,19 +84,20 @@ function macroMarkersListItemRendererToChapter(renderer) {
     return Number.isFinite(time) ? { title, timestamp, time } : null
 }
 
-export function descriptionFromVideoResponse(videoResponse) {
+export function videoDetailsFromResponse(videoResponse) {
+    let videoDetails
     try {
         const playerResponse = watchField(videoResponse, 'playerResponse')
-        if (!playerResponse) {
-            return ''
-        }
-        const videoDetails = typeof playerResponse === 'string'
-            ? JSON.parse(playerResponse).videoDetails
-            : playerResponse.videoDetails
-        return typeof videoDetails?.shortDescription === 'string' ? videoDetails.shortDescription : ''
+        videoDetails = typeof playerResponse === 'string'
+            ? JSON.parse(playerResponse)?.videoDetails
+            : playerResponse?.videoDetails
     } catch (e) {
-        console.error('Failed to extract description from video response', e)
-        return ''
+        console.error('Failed to extract video details', e)
+    }
+    const duration = Number(videoDetails?.lengthSeconds)
+    return {
+        description: typeof videoDetails?.shortDescription === 'string' ? videoDetails.shortDescription : '',
+        duration: duration > 0 ? duration : Infinity
     }
 }
 

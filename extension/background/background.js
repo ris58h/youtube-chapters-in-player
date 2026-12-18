@@ -16,38 +16,22 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
 async function fetchChapters(videoId) {
     const videoResponse = await youtubei.fetchVideo(videoId)
-    let chapters = youtubei.chaptersFromVideoResponse(videoResponse)
-    if (chapters.length) {
-        return chapters
+    const nativeChapters = youtubei.chaptersFromVideoResponse(videoResponse)
+    if (nativeChapters.length) {
+        return nativeChapters
     }
 
-    chapters = fetchChaptersFromDescription(videoResponse)
-    if (chapters.length) {
-        return chapters
+    const { description, duration } = youtubei.videoDetailsFromResponse(videoResponse)
+    const descriptionChapters = chaptersFromText(description, duration)
+    if (descriptionChapters.length) {
+        return descriptionChapters
     }
 
-    chapters = await fetchChaptersFromComments(videoResponse)
-    return chapters
+    const pinnedText = await youtubei.fetchPinnedCommentText(videoResponse)
+    return chaptersFromText(pinnedText, duration)
 }
 
-function fetchChaptersFromDescription(videoResponse) {
-    const description = youtubei.descriptionFromVideoResponse(videoResponse)
-    if (!description) {
-        return []
-    }
-
-    const tsContexts = getTimestampContexts(description)
-    return tsContexts.length >= MIN_NUM_CHAPTERS ? tsContexts : []
-}
-
-async function fetchChaptersFromComments(videoResponse) {
-    const text = await youtubei.fetchPinnedCommentText(videoResponse)
-    const tsContexts = getTimestampContexts(text)
-    return tsContexts.length >= MIN_NUM_CHAPTERS ? tsContexts : []
-}
-
-
-function getTimestampContexts(text) {
+function chaptersFromText(text, duration) {
     const timestampPattern = /^([\d:]+)\s+(\S.*)$/
     const chapters = []
     const lines = text.split(/\r?\n/)
@@ -58,12 +42,12 @@ function getTimestampContexts(text) {
             const timestamp = tsMatch[1]
             const title = tsMatch[2]
             const time = youtubei.parseTimestamp(timestamp)
-            if (time === null) {
+            if (time === null || time >= duration) {
                 continue
             }
             chapters.push({ title, timestamp, time })
         }
     }
 
-    return youtubei.hasIncreasingTimestamps(chapters) ? chapters : []
+    return chapters.length >= MIN_NUM_CHAPTERS && youtubei.hasIncreasingTimestamps(chapters) ? chapters : []
 }
