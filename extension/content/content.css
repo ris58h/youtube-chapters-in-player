@@ -79,10 +79,35 @@ body:has(#movie_player.ad-showing) #player-controls #__youtube-chapters-in-playe
     position: static;
 }
 
-#__youtube-chapters-in-player__menu .ytp-menuitem[aria-checked=true] {
+#__youtube-chapters-in-player__menu .ytp-panel-menu button {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+}
+
+#__youtube-chapters-in-player__menu .ytp-menuitem-label {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#__youtube-chapters-in-player__button button:focus-visible,
+#__youtube-chapters-in-player__menu button:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
+
+#__youtube-chapters-in-player__menu .ytp-menuitem[aria-current=true],
+#__youtube-chapters-in-player__menu .ytp-menuitem:hover {
     background-color: rgba(255, 255, 255, .1)
 }
-#__youtube-chapters-in-player__menu .ytp-menuitem[aria-checked=true] .ytp-menuitem-icon::before {
+#__youtube-chapters-in-player__menu .ytp-menuitem[aria-current=true] .ytp-menuitem-icon::before {
     content: '•';
     font-weight: bold;
 }

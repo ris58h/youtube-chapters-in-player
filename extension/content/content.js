@@ -65,19 +65,38 @@ document.addEventListener('click', e => {
     if (!controls) {
         return
     }
-    const { button, menu } = controls
+    const { button, trigger, menu } = controls
     if (button.contains(e.target) && menu.style.display === 'none') {
         menu.style.display = ''
+        trigger.setAttribute('aria-expanded', 'true')
         adjustChaptersMenuSize(menu)
-        scrollChaptersMenuToCurrentChapter(menu)
-    } else {
-        menu.style.display = 'none'
+        focusCurrentChapter(menu)
+    } else if (menu.style.display !== 'none') {
+        closeChaptersMenu()
     }
 }, true)
 
+function closeChaptersMenu() {
+    const { trigger, menu } = controls
+    const restoreFocus = menu.contains(document.activeElement)
+    menu.style.display = 'none'
+    trigger.setAttribute('aria-expanded', 'false')
+    if (restoreFocus) {
+        trigger.focus({ preventScroll: true })
+    }
+}
+
 function createChaptersControls(chapters, menuHost, video, leftControls) {
-    const { button, title } = createChaptersButton(leftControls)
+    const { button, trigger, title } = createChaptersButton(leftControls)
     const { menu, items } = createChaptersMenu(chapters, menuHost, video)
+    trigger.setAttribute('aria-controls', menu.id)
+    trigger.setAttribute('aria-expanded', 'false')
+    menu.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+            e.stopPropagation()
+            closeChaptersMenu()
+        }
+    })
     if (menuHost.id === 'player-controls') {
         // A click on the overlay also toggles playback.
         button.addEventListener('click', e => e.stopPropagation())
@@ -87,8 +106,8 @@ function createChaptersControls(chapters, menuHost, video, leftControls) {
     const timeupdateListener = () => {
         const chapterIndex = getChapterIndex(chapters, video.currentTime)
         if (currentChapterIndex !== chapterIndex) {
-            items[currentChapterIndex]?.removeAttribute('aria-checked')
-            items[chapterIndex]?.setAttribute('aria-checked', 'true')
+            items[currentChapterIndex]?.removeAttribute('aria-current')
+            items[chapterIndex]?.setAttribute('aria-current', 'true')
             title.textContent = chapters[chapterIndex]?.title || 'Chapters'
             currentChapterIndex = chapterIndex
         }
@@ -96,7 +115,7 @@ function createChaptersControls(chapters, menuHost, video, leftControls) {
     timeupdateListener()
     video.addEventListener('seeking', timeupdateListener)
     video.addEventListener('timeupdate', timeupdateListener)
-    return { video, button, menu, timeupdateListener }
+    return { video, button, trigger, menu, timeupdateListener }
 }
 
 function removeChaptersControls() {
@@ -131,7 +150,7 @@ function createChaptersButton(leftControls) {
     content.classList.add('ytp-chapter-title-content')
     button.appendChild(content)
 
-    return { button: chaptersContainer, title: content }
+    return { button: chaptersContainer, trigger: button, title: content }
 }
 
 function createChaptersMenu(chapters, menuHost, video) {
@@ -163,6 +182,7 @@ function createChaptersMenu(chapters, menuHost, video) {
     prevChapterButton.classList.add('ytp-button')
     prevChapterButton.classList.add('ytp-menuitem')
     prevChapterButton.textContent = '<'
+    prevChapterButton.setAttribute('aria-label', 'Previous chapter')
     prevChapterButton.addEventListener('click', e => {
         const chapterIndex = getChapterIndex(chapters, video.currentTime)
         if (chapterIndex <= 0) {
@@ -178,6 +198,7 @@ function createChaptersMenu(chapters, menuHost, video) {
     nextChapterButton.classList.add('ytp-button')
     nextChapterButton.classList.add('ytp-menuitem')
     nextChapterButton.textContent = '>'
+    nextChapterButton.setAttribute('aria-label', 'Next chapter')
     nextChapterButton.addEventListener('click', e => {
         const chapterIndex = getChapterIndex(chapters, video.currentTime)
         if (chapterIndex >= chapters.length - 1) {
@@ -191,7 +212,7 @@ function createChaptersMenu(chapters, menuHost, video) {
 }
 
 function toChapterElement(chapter, video) {
-    const itemElement = document.createElement('div')
+    const itemElement = document.createElement('button')
     itemElement.classList.add('ytp-menuitem')
     itemElement.addEventListener('click', e => {
         video.currentTime = chapter.time
@@ -220,12 +241,10 @@ function adjustChaptersMenuSize(chaptersMenu) {
     chaptersMenu.style.height = (menuHeight + buttonsHeight) + 'px'
 }
 
-function scrollChaptersMenuToCurrentChapter(chaptersMenu) {
-    const menuItem = chaptersMenu.querySelector('.ytp-menuitem[aria-checked="true"]')
-    if (menuItem && menuItem.offsetParent !== null) {
-        const panel = chaptersMenu.querySelector('.ytp-panel')
-        panel.scrollTop = menuItem.offsetTop
-    }
+function focusCurrentChapter(chaptersMenu) {
+    const item = chaptersMenu.querySelector('[aria-current="true"]') || chaptersMenu.querySelector('.ytp-menuitem')
+    chaptersMenu.querySelector('.ytp-panel').scrollTop = item.offsetTop
+    item.focus({ preventScroll: true })
 }
 
 function getChapterIndex(chapters, time) {

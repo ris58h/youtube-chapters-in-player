@@ -46,13 +46,21 @@ function fixture(path = '/watch?v=A') {
     context.createChaptersButton = leftControls => {
         const button = mount(buttons, leftControls)
         button.contains = target => target === button || target === title
-        return { button, title }
+        button.setAttribute = (name, value) => { button[name] = value }
+        button.focus = () => { context.document.activeElement = button }
+        return { button, trigger: button, title }
     }
     context.createChaptersMenu = (chapters, player) => {
         const menu = mount(menus, player)
         menu.style = { display: 'none' }
-        menu.querySelector = () => ({ clientHeight: 10, offsetParent: null })
+        menu.contains = target => menu.items.includes(target)
+        menu.querySelector = selector => {
+            if (selector === '[aria-current="true"]') return menu.items.find(item => item['aria-current'])
+            if (selector === '.ytp-menuitem') return menu.items[0]
+            return { clientHeight: 10 }
+        }
         menu.items = chapters.map(() => ({
+            focus() { context.document.activeElement = this },
             setAttribute(name, value) { this[name] = value },
             removeAttribute(name) { delete this[name] }
         }))
@@ -60,7 +68,7 @@ function fixture(path = '/watch?v=A') {
     }
 
     return {
-        elements, player, title, buttons, menus, requests, update, observerOptions,
+        elements, player, title, buttons, menus, requests, update, observerOptions, document: context.document,
         click(target) { onClick({ target }) },
         navigate(path) {
             location.href = new URL(path, location).href
@@ -159,16 +167,34 @@ test('clicks toggle the mounted menu and playback moves the chapter selection', 
     const menu = f.menus[0]
     f.click(f.title)
     assert.equal(menu.style.display, '')
-    assert.equal(menu.items[0]['aria-checked'], 'true')
+    assert.equal(menu.items[0]['aria-current'], 'true')
     f.elements.video.currentTime = 45
     f.elements.video.dispatchEvent(new Event('timeupdate'))
-    assert.equal(menu.items[0]['aria-checked'], undefined)
-    assert.equal(menu.items[1]['aria-checked'], 'true')
+    assert.equal(menu.items[0]['aria-current'], undefined)
+    assert.equal(menu.items[1]['aria-current'], 'true')
     f.click(f.title)
     assert.equal(menu.style.display, 'none')
     f.click(f.title)
     f.click(f.player)
     assert.equal(menu.style.display, 'none')
+})
+
+test('opening focuses the current chapter and Escape restores focus to the trigger', async () => {
+    const f = fixture()
+    f.elements.movie_player = f.player
+    f.elements.video = video()
+    f.elements.video.currentTime = 45
+    f.elements['.ytp-left-controls'] = {}
+    await f.reply(0, 'Intro')
+    const menu = f.menus[0]
+    const button = f.buttons[0]
+    f.click(button)
+    assert.equal(button['aria-expanded'], 'true')
+    assert.equal(f.document.activeElement, menu.items[1])
+    menu.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }))
+    assert.equal(menu.style.display, 'none')
+    assert.equal(button['aria-expanded'], 'false')
+    assert.equal(f.document.activeElement, button)
 })
 
 test('a replaced video gets the current chapters and the old listener is detached', async () => {
