@@ -1,25 +1,26 @@
 const NEXT_URL = 'https://www.youtube.com/youtubei/v1/next'
-let originRuleReady
+const PLAYER_URL = 'https://www.youtube.com/youtubei/v1/player'
+let originRulesReady
 
-// YouTube rejects the extension's Origin on comment requests. The page uses the same endpoint.
-function configureOriginRule() {
+// YouTube rejects the extension's Origin on InnerTube requests.
+function configureOriginRules() {
     // Firefox uses a per-install UUID for the extension host, distinct from runtime.id.
     const extensionHost = new URL(chrome.runtime.getURL('')).hostname
     return chrome.declarativeNetRequest.updateSessionRules({
-        removeRuleIds: [1],
-        addRules: [{
-            id: 1,
+        removeRuleIds: [1, 2],
+        addRules: [NEXT_URL, PLAYER_URL].map((url, index) => ({
+            id: index + 1,
             action: {
                 type: 'modifyHeaders',
                 requestHeaders: [{ header: 'origin', operation: 'remove' }]
             },
             condition: {
                 initiatorDomains: [extensionHost],
-                urlFilter: `|${NEXT_URL}?`,
+                urlFilter: `|${url}?`,
                 resourceTypes: ['xmlhttprequest'],
                 requestMethods: ['post']
             }
-        }]
+        }))
     })
 }
 
@@ -30,18 +31,15 @@ const engagementPanelIds = [
     'engagement-panel-macro-markers-auto-chapters'
 ]
 
-function watchField(videoResponse, key) {
-    return Array.isArray(videoResponse)
-        ? videoResponse.find(entry => entry?.[key])?.[key]
-        : videoResponse?.[key]
+function watchSections(response) {
+    return arrayOrEmpty(response?.contents?.twoColumnWatchNextResults?.results?.results?.contents)
 }
 
 function arrayOrEmpty(value) {
     return Array.isArray(value) ? value : []
 }
 
-export function chaptersFromVideoResponse(videoResponse) {
-    const response = watchField(videoResponse, 'response')
+export function chaptersFromVideoResponse(response) {
     for (const panel of arrayOrEmpty(response?.engagementPanels)) {
         const renderer = panel?.engagementPanelSectionListRenderer
         if (!engagementPanelIds.includes(renderer?.panelIdentifier)) {
@@ -68,32 +66,25 @@ function macroMarkersListItemRendererToChapter(renderer) {
     return Number.isFinite(time) ? { title, timestamp, time } : null
 }
 
-export function videoDetailsFromResponse(videoResponse) {
-    let videoDetails
-    try {
-        const playerResponse = watchField(videoResponse, 'playerResponse')
-        videoDetails = typeof playerResponse === 'string'
-            ? JSON.parse(playerResponse)?.videoDetails
-            : playerResponse?.videoDetails
-    } catch (e) {
-        console.error('Failed to extract video details', e)
-    }
-    const duration = Number(videoDetails?.lengthSeconds)
-    return {
-        description: typeof videoDetails?.shortDescription === 'string' ? videoDetails.shortDescription : '',
-        duration: duration > 0 ? duration : Infinity
-    }
+export function descriptionFromVideoResponse(response) {
+    const section = watchSections(response).find(item => item?.videoSecondaryInfoRenderer)
+    const description = section?.videoSecondaryInfoRenderer.attributedDescription?.content
+    return typeof description === 'string' ? description : ''
 }
 
-export async function fetchVideo(videoId) {
-    const response = await fetch(`https://www.youtube.com/watch?v=${videoId}&pbj=1`, {
-        credentials: "omit",
-        headers: {
-            "X-Youtube-Client-Name": "1",
-            "X-Youtube-Client-Version": INNERTUBE_CLIENT_VERSION
-        }
-    })
-    return await response.json()
+export function fetchVideo(videoId) {
+    return fetchYouTube(NEXT_URL, { videoId })
+}
+
+export async function fetchDuration(videoId) {
+    try {
+        const response = await fetchYouTube(PLAYER_URL, { videoId })
+        const duration = Number(response?.videoDetails?.lengthSeconds)
+        return duration > 0 ? duration : Infinity
+    } catch (error) {
+        console.warn('Failed to fetch video duration', error)
+        return Infinity
+    }
 }
 
 export function parseTimestamp(ts) {
@@ -118,16 +109,7 @@ export async function fetchPinnedCommentText(videoResponse) {
     if (!token) {
         return ''
     }
-    // Share setup across concurrent requests, but allow a later retry if registration fails.
-    try {
-        originRuleReady ??= configureOriginRule()
-        await originRuleReady
-    } catch (error) {
-        originRuleReady = undefined
-        console.error('Failed to configure the comment request rule', error)
-        return ''
-    }
-    const commentsResponse = await fetchNext(token)
+    const commentsResponse = await fetchYouTube(NEXT_URL, { continuation: token })
 
     const items = arrayOrEmpty(commentsResponse?.onResponseReceivedEndpoints).flatMap(
         endpoint => arrayOrEmpty(endpoint?.reloadContinuationItemsCommand?.continuationItems)
@@ -162,10 +144,8 @@ function commentTextByKey(response, key) {
     return textOf(latest)
 }
 
-function commentsContinuationToken(videoResponse) {
-    const response = watchField(videoResponse, 'response')
-    const sections = response?.contents?.twoColumnWatchNextResults?.results?.results?.contents
-    const section = arrayOrEmpty(sections).find(e => e?.itemSectionRenderer?.sectionIdentifier === 'comment-item-section')
+function commentsContinuationToken(response) {
+    const section = watchSections(response).find(e => e?.itemSectionRenderer?.sectionIdentifier === 'comment-item-section')
     for (const item of arrayOrEmpty(section?.itemSectionRenderer.contents)) {
         const token = item?.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token
         if (token) {
@@ -174,7 +154,16 @@ function commentsContinuationToken(videoResponse) {
     }
 }
 
-async function fetchNext(continuation) {
+async function fetchYouTube(url, params) {
+    // Share setup across concurrent requests, but allow a later retry if registration fails.
+    try {
+        originRulesReady ??= configureOriginRules()
+        await originRulesReady
+    } catch (error) {
+        originRulesReady = undefined
+        throw error
+    }
+
     const body = {
         context: {
             client: {
@@ -182,17 +171,24 @@ async function fetchNext(continuation) {
                 clientVersion: INNERTUBE_CLIENT_VERSION
             }
         },
-        continuation
+        ...params
     }
-    const response = await fetch(`${NEXT_URL}?key=${INNERTUBE_API_KEY}`, {
+    const response = await fetch(`${url}?key=${INNERTUBE_API_KEY}`, {
         method: "POST",
         credentials: "omit",
+        redirect: "manual",
         headers: {
             "Content-Type": "application/json"
         },
         body: JSON.stringify(body)
     })
 
-    return await response.json()
+    if (response.type === 'opaqueredirect') {
+        return null
+    }
+    if (!response.ok) {
+        throw new Error(`YouTube request failed with status ${response.status}`)
+    }
+    return response.json()
 }
 

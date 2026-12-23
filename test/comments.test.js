@@ -19,7 +19,7 @@ const section = {
 }
 
 function watchResponse(contents) {
-    return { response: { contents: { twoColumnWatchNextResults: { results: { results: { contents } } } } } }
+    return { contents: { twoColumnWatchNextResults: { results: { results: { contents } } } } }
 }
 
 function mockComments(t, threads, mutations = []) {
@@ -28,7 +28,7 @@ function mockComments(t, threads, mutations = []) {
         onResponseReceivedEndpoints: [{}, { reloadContinuationItemsCommand: { continuationItems } }],
         frameworkUpdates: { entityBatchUpdate: { mutations } }
     }
-    t.mock.method(globalThis, 'fetch', async () => ({ json: async () => data }))
+    t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => data }))
 }
 
 function entity(entityKey, content) {
@@ -54,7 +54,7 @@ test('skips missing entities and still reads legacy pinned comment runs', async 
         } } }
     ])
 
-    assert.equal(await fetchPinnedCommentText([watchResponse([section])]), '0:00 Intro\n1:00 Part two')
+    assert.equal(await fetchPinnedCommentText(watchResponse([section])), '0:00 Intro\n1:00 Part two')
 })
 
 test('skips unpinned legacy comments before a current pinned comment', async t => {
@@ -83,41 +83,46 @@ test('a missing comment section requires no request', async t => {
     assert.equal(fetch.mock.callCount(), 0)
 })
 
-test('Chrome waits for one extension-only rule before concurrent comment requests', async t => {
+test('Chrome shares extension-only rule setup across video, comment and duration requests', async t => {
     const youtubei = await import('../extension/background/youtubei.js?chrome')
     let ready
     const update = t.mock.method(chrome.declarativeNetRequest, 'updateSessionRules', () =>
         new Promise(resolve => { ready = resolve }))
     mockComments(t, [])
 
-    const requests = [1, 2].map(() => youtubei.fetchPinnedCommentText(watchResponse([section])))
+    const requests = [
+        youtubei.fetchVideo('test'),
+        youtubei.fetchPinnedCommentText(watchResponse([section])),
+        youtubei.fetchDuration('test')
+    ]
     assert.equal(update.mock.callCount(), 1)
     assert.equal(fetch.mock.callCount(), 0)
     const { addRules, removeRuleIds } = update.mock.calls[0].arguments[0]
-    assert.equal(addRules.length, 1)
-    assert.deepEqual(removeRuleIds, [addRules[0].id])
-    assert.deepEqual(addRules[0].condition, {
-        initiatorDomains: ['test'],
-        urlFilter: '|https://www.youtube.com/youtubei/v1/next?',
-        requestMethods: ['post'],
-        resourceTypes: ['xmlhttprequest']
-    })
-    assert.deepEqual(addRules[0].action.requestHeaders, [{ header: 'origin', operation: 'remove' }])
+    assert.equal(addRules.length, 2)
+    assert.deepEqual(removeRuleIds, addRules.map(rule => rule.id))
+    for (const [index, endpoint] of ['next', 'player'].entries()) {
+        assert.deepEqual(addRules[index].condition, {
+            initiatorDomains: ['test'],
+            urlFilter: `|https://www.youtube.com/youtubei/v1/${endpoint}?`,
+            requestMethods: ['post'],
+            resourceTypes: ['xmlhttprequest']
+        })
+        assert.deepEqual(addRules[index].action.requestHeaders, [{ header: 'origin', operation: 'remove' }])
+    }
     ready()
     await Promise.all(requests)
-    assert.equal(fetch.mock.callCount(), 2)
+    assert.equal(fetch.mock.callCount(), 3)
 })
 
 test('a failed rule registration skips the request and allows a later retry', async t => {
     const youtubei = await import('../extension/background/youtubei.js?retry')
     const update = t.mock.method(chrome.declarativeNetRequest, 'updateSessionRules')
     update.mock.mockImplementationOnce(async () => { throw new Error('Registration failed') })
-    t.mock.method(console, 'error', () => {})
     mockComments(t, [])
 
-    assert.equal(await youtubei.fetchPinnedCommentText(watchResponse([section])), '')
+    await assert.rejects(youtubei.fetchVideo('test'), /Registration failed/)
     assert.equal(fetch.mock.callCount(), 0)
-    await youtubei.fetchPinnedCommentText(watchResponse([section]))
+    await youtubei.fetchVideo('test')
     assert.equal(update.mock.callCount(), 2)
     assert.equal(fetch.mock.callCount(), 1)
 })
@@ -128,7 +133,7 @@ test('Firefox scopes the rule to the extension URL host, which differs from the 
     const update = t.mock.method(chrome.declarativeNetRequest, 'updateSessionRules')
     mockComments(t, [])
 
-    await youtubei.fetchPinnedCommentText(watchResponse([section]))
+    await youtubei.fetchVideo('test')
 
     const { addRules } = update.mock.calls[0].arguments[0]
     assert.deepEqual(addRules[0].condition.initiatorDomains, ['install-uuid'])

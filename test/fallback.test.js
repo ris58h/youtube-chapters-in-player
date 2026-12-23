@@ -22,7 +22,7 @@ async function requestChapters() {
     return replies[0]
 }
 
-const playerResponse = { videoDetails: { shortDescription: '0:00 Intro\n1:30 Demo' } }
+const description = '0:00 Intro\n1:30 Demo'
 const descriptionChapters = [
     { title: 'Intro', timestamp: '0:00', time: 0 },
     { title: 'Demo', timestamp: '1:30', time: 90 }
@@ -37,53 +37,58 @@ function panel(...markers) {
     } }
 }
 
-test('missing watch data or chapter panels still allow description chapters', async t => {
-    for (const watch of [
-        [null, { playerResponse }],
-        { response: {}, playerResponse },
-        { response: { engagementPanels: {} }, playerResponse: JSON.stringify(playerResponse) },
-        { response: { engagementPanels: [panel({ title: { simpleText: 'No time' } })] }, playerResponse }
-    ]) {
-        const fetch = t.mock.method(globalThis, 'fetch', async () => ({ json: async () => watch }))
+function mockChapterSources(t, description, pinnedText, lengthSeconds, engagementPanels) {
+    const contents = [null, { videoSecondaryInfoRenderer: { attributedDescription: { content: description } } }]
+    if (pinnedText !== undefined) {
+        const continuationItemRenderer = { continuationEndpoint: { continuationCommand: { token: 'next' } } }
+        contents.push({ itemSectionRenderer: {
+            sectionIdentifier: 'comment-item-section',
+            contents: [{}, { continuationItemRenderer }]
+        } })
+    }
+    const video = { engagementPanels, contents: { twoColumnWatchNextResults: { results: { results: { contents } } } } }
+    const commentRenderer = { pinnedCommentBadge: {}, contentText: { runs: [{ text: pinnedText }] } }
+    const continuationItems = [null, { commentThreadRenderer: { comment: { commentRenderer } } }]
+    const comments = { onResponseReceivedEndpoints: [{ reloadContinuationItemsCommand: { continuationItems } }] }
+    return t.mock.method(globalThis, 'fetch', async (url, options) => {
+        const { videoId, continuation } = JSON.parse(options.body)
+        if (new URL(url).pathname === '/youtubei/v1/player') {
+            return { ok: true, json: async () => ({ videoDetails: { lengthSeconds } }) }
+        }
+        return { ok: true, json: async () => videoId === 'test' ? video : continuation === 'next' ? comments : null }
+    })
+}
+
+test('missing or incomplete chapter panels still allow description chapters', async t => {
+    for (const panels of [undefined, {}, [panel({ title: { simpleText: 'No time' } })]]) {
+        const fetch = mockChapterSources(t, description, undefined, '91', panels)
         assert.deepEqual(await requestChapters(), descriptionChapters)
-        assert.equal(fetch.mock.callCount(), 1)
+        assert.equal(fetch.mock.callCount(), 2)
         fetch.mock.restore()
     }
 })
 
-test('a valid native marker takes priority despite incomplete panels and markers', async t => {
+test('native chapters only need the anonymous next request, even with incomplete markers', async t => {
     const marker = { title: { simpleText: 'Native' }, timeDescription: { simpleText: '0:12' } }
     const incomplete = panel()
     delete incomplete.engagementPanelSectionListRenderer.content
-    const response = { engagementPanels: [incomplete, panel({}, marker)] }
-    t.mock.method(globalThis, 'fetch', async () => ({ json: async () => ({ response, playerResponse }) }))
+    const fetch = mockChapterSources(t, description, pinnedText, '10', [incomplete, panel({}, marker)])
     assert.deepEqual(await requestChapters(), [{ title: 'Native', timestamp: '0:12', time: 12 }])
+    assert.equal(fetch.mock.callCount(), 1)
+    const [url, options] = fetch.mock.calls[0].arguments
+    assert.equal(url.split('?')[0], 'https://www.youtube.com/youtubei/v1/next')
+    assert.equal(options.method, 'POST')
+    assert.equal(options.credentials, 'omit')
+    assert.equal(options.redirect, 'manual')
+    assert.equal(JSON.parse(options.body).videoId, 'test')
 })
 
-test('duration filtering leaves native chapters unchanged', async t => {
-    const marker = { title: { simpleText: 'Late' }, timeDescription: { simpleText: '2:00' } }
-    const response = { engagementPanels: [panel(marker)] }
-    const details = { ...playerResponse.videoDetails, lengthSeconds: '100' }
-    const watch = { response, playerResponse: JSON.stringify({ videoDetails: details }) }
-    t.mock.method(globalThis, 'fetch', async () => ({ json: async () => watch }))
-    assert.deepEqual(await requestChapters(), [{ title: 'Late', timestamp: '2:00', time: 120 }])
+test('automatic chapters work without video details', async t => {
+    const auto = panel({ title: { simpleText: 'Auto' }, timeDescription: { simpleText: '0:00' } })
+    auto.engagementPanelSectionListRenderer.panelIdentifier = 'engagement-panel-macro-markers-auto-chapters'
+    t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({ engagementPanels: [auto] }) }))
+    assert.deepEqual(await requestChapters(), [{ title: 'Auto', timestamp: '0:00', time: 0 }])
 })
-
-function mockChapterSources(t, description, pinnedText, lengthSeconds) {
-    const continuationItemRenderer = { continuationEndpoint: { continuationCommand: { token: 'next' } } }
-    const section = { itemSectionRenderer: {
-        sectionIdentifier: 'comment-item-section',
-        contents: [{}, { continuationItemRenderer }]
-    } }
-    const response = { contents: { twoColumnWatchNextResults: { results: { results: { contents: [section] } } } } }
-    const commentRenderer = { pinnedCommentBadge: {}, contentText: { runs: [{ text: pinnedText }] } }
-    const continuationItems = [null, { commentThreadRenderer: { comment: { commentRenderer } } }]
-    const next = { onResponseReceivedEndpoints: [{ reloadContinuationItemsCommand: { continuationItems } }] }
-    const watch = { response, playerResponse: { videoDetails: { shortDescription: description, lengthSeconds } } }
-    return t.mock.method(globalThis, 'fetch', async (_, options) => ({
-        json: async () => options.method === 'POST' ? next : watch
-    }))
-}
 
 const pinnedText = '0:15 One\n0:45 Two'
 const pinnedChapters = [
@@ -107,14 +112,22 @@ test('a zero duration leaves timestamps unrestricted', async t => {
 })
 
 test('out-of-range timestamps are skipped before choosing description or pinned chapters', async t => {
-    mockChapterSources(t, '0:00 Intro\n12:00 Typo', pinnedText + '\n1:00 End', '60')
+    const fetch = mockChapterSources(t, '0:00 Intro\n12:00 Typo', pinnedText + '\n1:00 End', '60')
     assert.deepEqual(await requestChapters(), pinnedChapters)
+    assert.deepEqual(fetch.mock.calls.map(({ arguments: [url, options] }) => {
+        const { context, ...params } = JSON.parse(options.body)
+        return [new URL(url).pathname, params]
+    }), [
+        ['/youtubei/v1/next', { videoId: 'test' }],
+        ['/youtubei/v1/player', { videoId: 'test' }],
+        ['/youtubei/v1/next', { continuation: 'next' }]
+    ])
 })
 
 test('valid chapters survive an out-of-range line before them', async t => {
     const fetch = mockChapterSources(t, '12:00 Typo\n0:00 Intro\n1:30 Demo', pinnedText, '91')
     assert.deepEqual(await requestChapters(), descriptionChapters)
-    assert.equal(fetch.mock.callCount(), 1)
+    assert.equal(fetch.mock.callCount(), 2)
 })
 
 for (const [reason, text] of [
@@ -140,23 +153,22 @@ test('invalid lines are skipped when enough valid description chapters remain', 
         { title: 'Intro', timestamp: '0:50', time: 50 },
         { title: 'Demo', timestamp: '1:03:08', time: 3788 }
     ])
-    assert.equal(fetch.mock.callCount(), 1)
+    assert.equal(fetch.mock.callCount(), 2)
 })
 
 test('malformed or unordered native panels allow description fallback', async t => {
     const marker = simpleText => ({ title: { simpleText: 'Native' }, timeDescription: { simpleText } })
-    const response = { engagementPanels: [
+    mockChapterSources(t, description, undefined, '91', [
         panel(marker('-1:00'), marker('0:20junk')),
         panel(marker('0:45'), marker('0:15')),
         panel(marker('0:30'), marker('0:30'))
-    ] }
-    t.mock.method(globalThis, 'fetch', async () => ({ json: async () => ({ response, playerResponse }) }))
+    ])
     assert.deepEqual(await requestChapters(), descriptionChapters)
 })
 
 test('an empty response completes the request without a comment lookup', async t => {
     const log = t.mock.method(console, 'error', () => {})
-    const fetch = t.mock.method(globalThis, 'fetch', async () => ({ json: async () => ({}) }))
+    const fetch = t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({}) }))
     assert.deepEqual(await requestChapters(), [])
     assert.equal(fetch.mock.callCount(), 1)
     assert.equal(log.mock.callCount(), 0)
@@ -168,4 +180,26 @@ test('a failed request logs the error and replies once with no chapters', async 
     const log = t.mock.method(console, 'error', () => {})
     assert.deepEqual(await requestChapters(), [])
     assert.deepEqual(log.mock.calls[0].arguments, [error])
+})
+
+test('a redirect returns no chapters without reading the challenge page', async t => {
+    const log = t.mock.method(console, 'error', () => {})
+    const fetch = t.mock.method(globalThis, 'fetch', async () => ({ type: 'opaqueredirect', ok: false, json: assert.fail }))
+    assert.deepEqual(await requestChapters(), [])
+    assert.equal(fetch.mock.callCount(), 1)
+    assert.equal(log.mock.callCount(), 0)
+})
+
+test('no duration request is needed when neither source has enough timestamps', async t => {
+    const fetch = mockChapterSources(t, '0:00 Intro', 'No chapters')
+    assert.deepEqual(await requestChapters(), [])
+    assert.equal(fetch.mock.callCount(), 2)
+})
+
+test('duration lookup failures preserve otherwise valid text chapters', async t => {
+    const fetch = mockChapterSources(t, description)
+    fetch.mock.mockImplementationOnce(async () => ({ ok: false, status: 503 }), 1)
+    const warn = t.mock.method(console, 'warn', () => {})
+    assert.deepEqual(await requestChapters(), descriptionChapters)
+    assert.equal(warn.mock.callCount(), 1)
 })
